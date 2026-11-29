@@ -66,7 +66,9 @@ class Experiment:
         cache = LLMCache(root / cfg["llm"]["cache"])
         host = cfg["llm"].get("host", "http://localhost:11434")
         self.solver_llm = solver_llm or OllamaLLM(cfg["llm"]["solver"], host, cache, num_ctx=cfg["llm"].get("solver_ctx", 8192), max_tokens=512, think=cfg["llm"].get("think", False))
-        self.evolver_llm = evolver_llm or OllamaLLM(cfg["llm"]["evolver"], host, cache, num_ctx=cfg["llm"].get("evolver_ctx", 16384), max_tokens=2048, think=cfg["llm"].get("think", False))
+        self.evolver_llm = evolver_llm or OllamaLLM(cfg["llm"]["evolver"], host, cache, num_ctx=cfg["llm"].get("evolver_ctx", 16384),
+                                                    max_tokens=cfg["llm"].get("evolver_max_tokens", 2048),
+                                                    think=cfg["llm"].get("evolver_think", cfg["llm"].get("think", False)))
         sc = cfg["solver"]
         self.solver = Solver(self.solver_llm, sc.get("top_k", 3), sc.get("min_score", 0.5), sc.get("repair", True), sc.get("sql_timeout", 30),
                              db_skills=sc.get("db_skills", False), max_db_skills=sc.get("max_db_skills", 2))
