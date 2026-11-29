@@ -49,9 +49,13 @@ class OllamaLLM:
         self.think = think          # None: do not send Ollama's think flag at all
         self.calls = 0
         self.cache_hits = 0
+        self.last_meta: dict = {}   # diagnostics of the last call (done_reason, token counts, thinking length)
 
     def _key(self, messages: list[dict]) -> str:
-        blob = json.dumps({"m": self.model, "msgs": messages, "n": self.max_tokens}, sort_keys=True)
+        key = {"m": self.model, "msgs": messages, "n": self.max_tokens}
+        if self.think:              # thinking replies differ from plain ones; plain keys stay as before
+            key["think"] = True
+        blob = json.dumps(key, sort_keys=True)
         return hashlib.sha256(blob.encode()).hexdigest()
 
     def chat(self, messages: list[dict]) -> str:
@@ -60,6 +64,7 @@ class OllamaLLM:
             hit = self.cache.get(key)
             if hit is not None:
                 self.cache_hits += 1
+                self.last_meta = {"cached": True}
                 return hit
         payload = {
             "model": self.model,
@@ -74,7 +79,11 @@ class OllamaLLM:
             try:
                 r = requests.post(f"{self.host}/api/chat", json=payload, timeout=self.timeout)
                 r.raise_for_status()
-                text = r.json()["message"]["content"]
+                body = r.json()
+                text = body["message"]["content"]
+                self.last_meta = {"cached": False, "done_reason": body.get("done_reason"),
+                                  "prompt_tokens": body.get("prompt_eval_count"), "out_tokens": body.get("eval_count"),
+                                  "thinking_chars": len(body["message"].get("thinking") or "")}
                 break
             except (requests.RequestException, KeyError) as e:
                 if attempt == 2:
@@ -82,7 +91,7 @@ class OllamaLLM:
                 time.sleep(2 * (attempt + 1))
         text = strip_think(text)
         self.calls += 1
-        if self.cache is not None:
+        if self.cache is not None and text:   # an empty reply (e.g. thinking ran out of tokens) is not cached
             self.cache.put(key, text)
         return text
 

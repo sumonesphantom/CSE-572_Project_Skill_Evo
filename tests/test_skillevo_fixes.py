@@ -148,3 +148,48 @@ def test_enforced_propose_filters_and_tags(tmp_path):
     assert ev.last_dropped == {"written": 5, "invalid": 1, "non_sqlite": 1, "repeat": 1, "auto_db": 1}
     ops2, _ = Evolver(CaptureEvolver(reply), db_skills=True).propose(SkillLibrary(), trajs, tasks, rejected=rej)
     assert len(ops2) == 4 and all(o["tags"] == [] for o in ops2)       # enforcement off: nothing filtered or tagged
+
+
+# ------------------------------------------------------------------ C05: thinking evolver fallback
+def test_think_fallback_and_cache(monkeypatch, tmp_path):
+    from skillevo.evolver import Evolver
+    from skillevo.skills import SkillLibrary
+
+    class R:
+        def __init__(self, body):
+            self.body = body
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.body
+
+    sent = []
+
+    def post(url, json, timeout):
+        sent.append(json)
+        if json.get("think"):   # thinking used the whole budget: no content
+            return R({"message": {"content": "", "thinking": "x" * 50}, "done_reason": "length", "eval_count": 8192})
+        return R({"message": {"content": '[{"op": "create", "name": "N", "description": "d", "content": "c"}]'},
+                  "done_reason": "stop", "eval_count": 40})
+
+    monkeypatch.setattr(llm_mod.requests, "post", post)
+    cache = llm_mod.LLMCache(tmp_path / "c.sqlite")
+    main = llm_mod.OllamaLLM("m", cache=cache, max_tokens=2048, think=True)
+    plain = llm_mod.OllamaLLM("m", cache=cache, max_tokens=2048, think=False)
+    msgs = [{"role": "user", "content": "q"}]
+    assert main._key(msgs) != plain._key(msgs)          # thinking and plain replies never share a cache entry
+    assert plain._key(msgs) == llm_mod.OllamaLLM("m", max_tokens=2048)._key(msgs)   # plain keys unchanged
+
+    class T:
+        question, evidence, gold_sql, db_id, dataset = "q", "", "SELECT 1", "d", "bird"
+
+    trajs = [{"task_id": "t", "correct": False, "sql": "SELECT 2", "error": None, "skills": []}]
+    ev = Evolver(main, fallback_llm=plain)
+    ops, raw = ev.propose(SkillLibrary(), trajs, {"t": T()})
+    assert len(ops) == 1 and ev.last_meta["fallback"]["why"] == "empty"
+    assert ev.last_meta["main"]["done_reason"] == "length"
+    assert cache.get(main._key(ev.build_messages(SkillLibrary(), trajs, {"t": T()}))) is None   # empty reply not cached
+    ev2 = Evolver(main)                                  # no fallback: old behaviour
+    assert ev2.propose(SkillLibrary(), trajs, {"t": T()})[0] == []

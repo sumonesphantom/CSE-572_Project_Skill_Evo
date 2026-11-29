@@ -77,7 +77,10 @@ class Experiment:
         self.evolver = Evolver(self.evolver_llm, ec.get("max_ops", 4), ec.get("n_fail", 10), ec.get("n_success", 3),
                                ec.get("show_gold", True), show_stats=(arm == "guarded"), allowed_ops=allowed, seed=self.seed,
                                show_rejections=ec.get("show_rejections", False), db_skills=ec.get("db_skills", False),
-                               enforce=ec.get("enforce", False))
+                               enforce=ec.get("enforce", False),
+                               fallback_llm=(OllamaLLM(cfg["llm"]["evolver"], host, cache, num_ctx=cfg["llm"].get("evolver_ctx", 16384),
+                                                       max_tokens=2048, think=False)
+                                             if cfg["llm"].get("evolver_think_fallback") and not evolver_llm else None))
         self.monitor = Monitor(self.solver, self.tasks, self.val_ids, cfg["monitor"], seed=self.seed)
         # Audit monitor: re-tests each edit on held-out test tasks the gate never sees, so we can
         # measure whether validation verdicts generalise (verdict agreement / precision).
@@ -165,7 +168,8 @@ class Experiment:
 
             ops, raw = self.evolver.propose(self.library, trajs, self.tasks, stats, rejected=self.rejected[-12:])
             self.log.write("evolver", {"round": r, "n_ops": len(ops), "raw": raw,
-                                       "filtered": getattr(self.evolver, "last_dropped", {})})
+                                       "filtered": getattr(self.evolver, "last_dropped", {}),
+                                       "llm": getattr(self.evolver, "last_meta", {})})
 
             if self.arm == "guarded":  # monitor-initiated discards of skills proven harmful
                 for sid, st in stats.items():
@@ -244,7 +248,7 @@ class Experiment:
                "n_kept": sum(e["accepted"] for e in edits),
                **{f"n_{lbl}": verdicts.count(lbl) for lbl in ("positive", "neutral", "negative", "inert")},
                "drift": drift, "rolled_back": rolled_back, "best_round": best_round, "seconds": round(secs, 1),
-               "llm_calls": self.solver_llm.calls + self.evolver_llm.calls,
+               "llm_calls": self.solver_llm.calls + self.evolver_llm.calls + (self.evolver.fallback_llm.calls if self.evolver.fallback_llm else 0),
                "cache_hits": self.solver_llm.cache_hits + self.evolver_llm.cache_hits}
         self.log.write("rounds", rec)
         self.say(f"  round {r} | " + " ".join(f"{k}={v:.3f}" for k, v in acc.items())

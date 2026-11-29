@@ -108,8 +108,10 @@ class Evolver:
     def __init__(self, llm, max_ops: int = 4, n_fail: int = 10, n_success: int = 3,
                  show_gold: bool = True, show_stats: bool = False,
                  allowed_ops=("create", "update", "merge", "discard"), seed: int = 0,
-                 show_rejections: bool = False, db_skills: bool = False, enforce: bool = False):
+                 show_rejections: bool = False, db_skills: bool = False, enforce: bool = False,
+                 fallback_llm=None):
         self.llm = llm
+        self.fallback_llm = fallback_llm         # asked (thinking off) when the main reply has no usable ops
         self.max_ops = max_ops
         self.n_fail = n_fail
         self.n_success = n_success
@@ -121,6 +123,7 @@ class Evolver:
         self.db_skills = db_skills               # fix C2: allow skills tied to one database
         self.enforce = enforce                   # harness applies C1/C2 itself + drops non-SQLite skills
         self.last_dropped: dict = {}
+        self.last_meta: dict = {}
 
     def build_messages(self, library, trajs, tasks, skill_stats=None, rejected=None):
         fails = [t for t in trajs if not t["correct"]]
@@ -157,9 +160,24 @@ class Evolver:
     def propose(self, library, trajs, tasks, skill_stats=None, rejected=None) -> tuple[list[dict], str]:
         msgs = self.build_messages(library, trajs, tasks, skill_stats, rejected)
         raw = self.llm.chat(msgs)
+        self.last_meta = {"main": dict(getattr(self.llm, "last_meta", {}) or {})}
         try:
             ops = extract_json(raw)
         except ValueError:
+            ops = None
+        has_fails = any(not t["correct"] for t in trajs)
+        if self.fallback_llm is not None and has_fails and not ops:
+            # A thinking evolver can spend its whole token budget reasoning (empty reply) or end with [].
+            # Ask the same prompt once more with thinking off, which always writes operations.
+            self.last_meta["fallback"] = {"why": "empty" if not raw.strip() else ("no_json" if ops is None else "no_ops")}
+            raw = self.fallback_llm.chat(msgs)
+            self.last_meta["fallback"].update(getattr(self.fallback_llm, "last_meta", {}) or {})
+            try:
+                ops = extract_json(raw)
+            except ValueError:
+                ops = None
+        if ops is None:
+            self.last_dropped = {"written": 0, "invalid": 0, "no_json": 1}
             return [], raw
         if isinstance(ops, dict):
             ops = ops.get("operations", [ops])
