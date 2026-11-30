@@ -193,3 +193,22 @@ def test_think_fallback_and_cache(monkeypatch, tmp_path):
     assert cache.get(main._key(ev.build_messages(SkillLibrary(), trajs, {"t": T()}))) is None   # empty reply not cached
     ev2 = Evolver(main)                                  # no fallback: old behaviour
     assert ev2.propose(SkillLibrary(), trajs, {"t": T()})[0] == []
+
+
+def test_db_only_drops_general_skills():
+    from skillevo.evolver import Evolver
+    from skillevo.skills import SkillLibrary
+
+    class L:
+        def chat(self, msgs):
+            assert "ONLY database skills" in msgs[0]["content"]
+            return ('[{"op": "create", "name": "g", "description": "d", "content": "use CAST"},'
+                    ' {"op": "create", "name": "s", "description": "d", "content": "c", "db": "d1"}]')
+
+    class T:
+        question, evidence, gold_sql, db_id, dataset, db_path = "q", "", "SELECT 1", "d1", "x", "/nonexistent"
+
+    trajs = [{"task_id": "t", "correct": False, "sql": "SELECT 2", "error": None, "skills": []}]
+    ev = Evolver(L(), db_skills=True, db_only=True)
+    ops, _ = ev.propose(SkillLibrary(), trajs, {"t": T()})
+    assert [o["name"] for o in ops] == ["s"] and "db:d1" in ops[0]["tags"] and ev.last_dropped["general"] == 1

@@ -40,6 +40,10 @@ for a recurring kind of question on that database, with one worked SQL example o
 Prefer a database skill when a failure comes from picking the wrong table, join or column; keep general
 skills for mistakes that recur across databases."""
 
+DB_ONLY = """
+This run keeps ONLY database skills: every create or merge op MUST carry "db": "<database name>" and name that
+database's real tables and columns. General skills are dropped. Target the database whose failures repeat."""
+
 
 def _fmt_rejected(r: dict) -> str:
     what = r.get("summary", "?")
@@ -109,7 +113,7 @@ class Evolver:
                  show_gold: bool = True, show_stats: bool = False,
                  allowed_ops=("create", "update", "merge", "discard"), seed: int = 0,
                  show_rejections: bool = False, db_skills: bool = False, enforce: bool = False,
-                 fallback_llm=None):
+                 fallback_llm=None, db_only: bool = False):
         self.llm = llm
         self.fallback_llm = fallback_llm         # asked (thinking off) when the main reply has no usable ops
         self.max_ops = max_ops
@@ -124,6 +128,7 @@ class Evolver:
         self.enforce = enforce                   # harness applies C1/C2 itself + drops non-SQLite skills
         self.last_dropped: dict = {}
         self.last_meta: dict = {}
+        self.db_only = db_only and db_skills     # G3: only skills tied to one database are proposed / kept
 
     def build_messages(self, library, trajs, tasks, skill_stats=None, rejected=None):
         fails = [t for t in trajs if not t["correct"]]
@@ -153,7 +158,7 @@ class Evolver:
                                                     for t in wins[: self.n_success]))
         allowed = ", ".join(sorted(self.allowed_ops))
         body.append(f"Allowed operations this round: {allowed}. Propose at most {self.max_ops}. JSON array only.")
-        system = SYSTEM.replace("MAX_OPS", str(self.max_ops)) + (DB_SKILLS if self.db_skills else "")
+        system = SYSTEM.replace("MAX_OPS", str(self.max_ops)) + (DB_SKILLS if self.db_skills else "") + (DB_ONLY if self.db_only else "")
         return [{"role": "system", "content": system},
                 {"role": "user", "content": "\n\n".join(body)}]
 
@@ -211,6 +216,11 @@ class Evolver:
                     if db:
                         o["tags"] = o["tags"] + [f"db:{db}"]
                         self.last_dropped["auto_db"] = self.last_dropped.get("auto_db", 0) + 1
+        if self.db_only:
+            n = len(ops)
+            ops = [o for o in ops if o["op"] not in ("create", "merge") or any(t.startswith("db:") for t in o["tags"])]
+            if n - len(ops):
+                self.last_dropped["general"] = n - len(ops)
         return ops, raw
 
 

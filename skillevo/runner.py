@@ -80,7 +80,8 @@ class Experiment:
                                enforce=ec.get("enforce", False),
                                fallback_llm=(OllamaLLM(cfg["llm"]["evolver"], host, cache, num_ctx=cfg["llm"].get("evolver_ctx", 16384),
                                                        max_tokens=2048, think=False)
-                                             if cfg["llm"].get("evolver_think_fallback") and not evolver_llm else None))
+                                             if cfg["llm"].get("evolver_think_fallback") and not evolver_llm else None),
+                               db_only=ec.get("db_only", False))
         self.monitor = Monitor(self.solver, self.tasks, self.val_ids, cfg["monitor"], seed=self.seed)
         # Audit monitor: re-tests each edit on held-out test tasks the gate never sees, so we can
         # measure whether validation verdicts generalise (verdict agreement / precision).
