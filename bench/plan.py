@@ -103,7 +103,8 @@ def plan() -> list[Exp]:
             ("C06", "coder3b__evo-qwen7b", "guarded", "3B solver taught by the 7B Qwen evolver"),
             ("C07", "coder3b__evo-self", "guarded", "3B solver evolving its own skills"),
             ("C08", "coder1.5b__evo-qwen7b", "guarded", "1.5B solver taught by the 7B Qwen evolver"),
-            ("C09", "instruct7b__evo-self", "guarded", "general 7B instruct self-evolution (continuity with smoke runs)")]
+            ("C09", "instruct7b__evo-self", "guarded", "general 7B instruct self-evolution (continuity with smoke runs)"),
+            ("C11", "coder7b__evo-gptoss20b", "guarded", "gpt-oss-20b evolver (stand-in for the planned gpt-oss-120b), same solver")]
     for eid, cfg, arm, q in arms:
         name = f"{cfg}__{arm}"
         E.append(Exp(eid, "skill-evo", cfg.split("__")[0], f"{arm} / {cfg.split('__')[1]}", q,
@@ -118,7 +119,7 @@ def plan() -> list[Exp]:
         E.append(Exp(f"D{k}0", "fine-tune", key, "MLX base (no adapter)", "control: MLX 4-bit base, same harness",
                      [f"bash scripts/finetune_auto.sh {key} base"], bench_out(f"mlx:{key}-base", "ms_rules"), 0.5))
         E.append(Exp(f"D{k}1", "fine-tune", key, "LoRA r16, ms_rules prompt", "SFT on Spider train 3k + BIRD train x3",
-                     [f"bash scripts/finetune_auto.sh {key} lora"], bench_out(f"mlx:{key}-r16", "ms_rules"), hrs + 0.5,
+                     [f"bash scripts/finetune_auto.sh {key} lora"], bench_out(f"mlx:{key}-r16-fused", "ms_rules"), hrs + 0.5,
                      needs=[f"D{k}0"]))
     # ---- E: combined (library = final snapshot of the main Qwen-evolved arm, C01)
     lib = "runs/coder7b__evo-qwen7b__guarded/library/round_04.json"

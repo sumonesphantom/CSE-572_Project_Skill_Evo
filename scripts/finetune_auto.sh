@@ -31,8 +31,15 @@ if [ "$MODE" = lora ]; then
   elif [ ! -f "$ADAPTER/adapters.safetensors" ]; then
     $BIN/mlx_lm.lora -c "$CFG"
   fi
-  LABEL=mlx:$(basename "$ADAPTER")
-  SERVE=(--model "$HF" --adapter-path "$ADAPTER")
+  # mlx_lm 0.31.3's server drops --adapter-path for "default_model" requests (it looks the adapter up
+  # under the resolved model path), so it silently serves the base model. Fuse and serve the result.
+  # The "-fused" label keeps these answers apart from the invalid cached ones under the old label.
+  FUSED=${ADAPTER}-fused
+  if [ ! -f "$FUSED/config.json" ] || [ "$ADAPTER/adapters.safetensors" -nt "$FUSED/config.json" ]; then
+    $BIN/mlx_lm.fuse --model "$HF" --adapter-path "$ADAPTER" --save-path "$FUSED"
+  fi
+  LABEL=mlx:$(basename "$FUSED")
+  SERVE=(--model "$FUSED")
 else
   LABEL=mlx:${KEY}-base
   SERVE=(--model "$HF")
